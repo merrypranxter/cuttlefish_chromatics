@@ -1,0 +1,30 @@
+{
+  "name": "cuttlefish-chromatics",
+  "version": "1.0.0",
+  "description": "Dynamic cephalopod-skin engine: three-layer optical stack, muscle-driven chromatophore pixels, excitable control field, six display regimes, adaptive camouflage.",
+  "main": "src/CuttlefishChromatics.js",
+  "type": "module",
+  "scripts": {
+    "dev": "vite demo",
+    "build": "vite build demo",
+    "preview": "vite preview"
+  },
+  "keywords": [
+    "glsl",
+    "webgl2",
+    "three.js",
+    "shader",
+    "cuttlefish",
+    "chromatophore",
+    "generative-art",
+    "shaderforge"
+  ],
+  "author": "merrypranxter",
+  "license": "MIT",
+  "dependencies": {
+    "three": "^0.165.0"
+  },
+  "devDependencies": {
+    "vite": "^5.3.0"
+  }
+}

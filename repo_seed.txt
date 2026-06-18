@@ -1,0 +1,170 @@
+CUTTLEFISH CHROMATICS — REPO SEED
+A context source for RepoScripter2 / ShaderForge. This document seeds an AI agent with everything needed to generate dynamic cephalopod-skin art: the three-layer optical stack, the muscle-driven chromatophore pixel model, the excitable control field that produces traveling "passing cloud" waves, the six named display regimes, and the adaptive-camouflage rig that drives the skin to match any incoming texture.
+
+The central thesis. Cuttlefish skin is a LIVE DISPLAY, not a texture. It is a stack of three optical layers, the top of which is a grid of muscle-actuated pigment pixels (chromatophores) wired directly to motor neurons and switchable in milliseconds. The "patterns that change" are produced by a neural EXCITATION FIELD broadcast across that pixel grid — traveling waves (passing clouds), startle blooms (deimatic), and real-time background matching (adaptive camo). This is the temporal complement to snakeskin_systems (which freezes a field onto static scales) and the dynamic complement to structural_color (which gives the static optics of the substrate underneath). Same deep mechanic in all three: a discrete cell grid sampling a continuous field. Here the field is alive.
+
+
+1. THE THREE-LAYER STACK (Render Bottom To Top)
+
+LEUCOPHORES (bottom) — broadband diffuse scatterers. They reflect whatever ambient light hits them, so they read as a white/neutral background that PICKS UP the local light color. This is the "paper" the chromatophore ink prints on. In the shader: a diffuse base layer tinted by a sampled ambient/background color.
+
+IRIDOPHORES (middle) — structural color from stacks of reflectin platelets acting as tunable Bragg reflectors. Produce blues and greens; view-dependent; can shift hue over seconds as the animal changes platelet spacing. SLOW. Do NOT re-derive the optics here — pull the thin-film / Bragg model from structural_color and thin_film_iridescence and modulate it slowly. Render as a structural under-glow beneath the pigment.
+
+CHROMATOPHORES (top) — the fast layer, the pixels. Elastic pigment sacs surrounded by radial muscles, in three pigment classes: yellow, red (orange-brown), and dark brown/black. Fire the radial muscles and the sac stretches flat; surface area expands up to ~500% in under a second; release and elastic recoil closes it. Hundreds per square millimeter. Each is driven by a motor neuron with negligible synaptic delay, so the whole field can switch at near display-refresh speed.
+
+
+2. THE CHROMATOPHORE PIXEL MODEL (Muscle As Pixel)
+
+Each chromatophore cell has an activation a in [0,1] (0 = retracted point, 1 = fully expanded disk). Area scales up to ~5x, so radius scales by sqrt(5) ~ 2.24:
+
+  r = r0 * (1.0 + 1.24 * a);     // a=0 -> r0 (tiny), a=1 -> ~2.24*r0 (~500% area)
+
+Place chromatophores on a jittered Voronoi/point grid (reuse the lattice primitive shared with snakeskin_systems; the planned voronoi_systems repo would serve both). For each fragment, accumulate coverage from nearby cells of each pigment class and composite the pigments subtractively over the iridophore+leucophore base:
+
+  // per pigment class c (yellow, red, brown), each cell carries activation a_c
+  float coverage(vec2 uv, ChromGrid grid, int pigmentClass) {
+      float cov = 0.0;
+      // loop nearest cells of this class
+      for (int k = 0; k < grid.kNear; k++) {
+          ChromCell cell = grid.cell[k];
+          if (cell.pigment != pigmentClass) continue;
+          float r = cell.r0 * (1.0 + 1.24 * cell.activation);
+          float d = distance(uv, cell.center);
+          cov = max(cov, smoothstep(r, r * 0.7, d));     // soft-edged disk
+      }
+      return cov;
+  }
+
+  vec3 composite(vec2 uv, ChromGrid grid, vec3 substrate) {
+      float y = coverage(uv, grid, PIG_YELLOW);
+      float rd= coverage(uv, grid, PIG_RED);
+      float br= coverage(uv, grid, PIG_BROWN);
+      vec3 col = substrate;
+      col = mix(col, PIGMENT_YELLOW, y * 0.85);   // subtractive-ish layering, dark on top
+      col = mix(col, PIGMENT_RED,    rd * 0.9);
+      col = mix(col, PIGMENT_BROWN,  br * 0.95);
+      return col;
+  }
+
+PIGMENT_YELLOW = #e8b84b, PIGMENT_RED = #b5502a, PIGMENT_BROWN = #2a1a12.
+
+FLAVOR FACT to keep in docs: cuttlefish have effectively ONE visual pigment (colorblind) yet match background color. Leading hypothesis: chromatic aberration sampled through a w-shaped pupil lets them infer wavelength from focus. The skin out-resolves color better than the eye does.
+
+
+3. THE CONTROL FIELD (Where The Patterns That Change Live)
+
+This is the dynamic heart. A continuous excitation field E(uv,t) is computed on a ping-pong FBO every frame; its value at each chromatophore center sets that cell's activation. Three drivers, mixable:
+
+DRIVER A — EXCITABLE MEDIUM (spontaneous mottle, flicker, self-organizing waves).
+FitzHugh-Nagumo style: an activator u and recovery v.
+
+  du/dt = u - u*u*u/3.0 - v + D * laplacian(u) + I;
+  dv/dt = epsilon * (u + beta - gamma * v);
+  // D ~ 0.8, epsilon ~ 0.08, beta ~ 0.7, gamma ~ 0.8, I = small drive
+  // chromatophore activation a = smoothstep(0.0, 1.0, u)
+
+DRIVER B — PASSING CLOUD GENERATOR (the iconic traveling bands).
+Dark bands sweep across the body to mesmerize prey. An advected band field:
+
+  float passingCloud(vec2 uv, float t) {
+      vec2 dir = normalize(u_cloudDir);            // travel direction along the mantle
+      float phase = dot(uv, dir) * u_cloudFreq - t * u_cloudSpeed;
+      float band = smoothstep(0.4, 0.6, abs(fract(phase) - 0.5)); // moving dark stripe
+      return 1.0 - band;                           // bands of high activation sweeping past
+  }
+  // u_cloudSpeed ~ 1.5, u_cloudFreq ~ 3.0, multiple overlapping clouds for the real hypnotic look
+
+DRIVER C — ADAPTIVE CAMO MATCH (becomes the rock).
+Sample a background/target texture and drive activation to match local luminance, contrast, and edge density — the three visual cues cuttlefish actually use to select a body pattern.
+
+  float target = luminance(texture(u_background, cellCenter).rgb);  // match brightness
+  float edges  = sobel(u_background, cellCenter);                   // local contrast cue
+  // bright background -> retract dark pigment (low activation); dark background -> expand
+  float a_match = 1.0 - target;
+  // high edge density -> recruit disruptive components instead of uniform match
+  float activation = mix(a_match, step(0.5, edges), u_disruptiveBias);
+
+Final per-cell activation = weighted blend of the active drivers, clamped 0..1.
+
+
+4. THE SIX DISPLAY REGIMES (Component -> Pattern Grammar)
+
+Cuttlefish combine a finite set of chromatic COMPONENTS into named BODY PATTERNS (Hanlon & Messenger). Encode as presets that set driver weights + which body zones recruit which pigments:
+
+[0] PASSING CLOUD
+  drivers: B dominant (cloudSpeed 1.5, freq 3.0), 2-3 overlapping clouds, slight A jitter
+  read: dark bands travel head-to-tail; hypnotic, used to freeze prey
+  pigment: brown bands over a pale stipple base
+
+[1] DISRUPTIVE ARMOR
+  drivers: C with high u_disruptiveBias (0.8), static
+  components: WHITE SQUARE on mantle, MANTLE BARS, WHITE HEAD BAR — bold high-contrast blocks
+  read: shatters the body outline so the shape disappears even if the color doesn't match
+  pigment: hard brown/black blocks against expanded leucophore white
+
+[2] DEIMATIC FLASH
+  drivers: scripted transient — fast onset (<150 ms), hold, decay
+  components: dark EYE RINGS bloom, PAIRED MANTLE SPOTS flash, body flattens/spreads
+  read: startle display, "boo" — turns a soft target into a giant pair of fake eyes
+  pigment: max-contrast warning set #0a0a0a / #f2f2f2 / #c41e3a
+
+[3] AMBIENT MIMIC
+  drivers: C dominant (camo match), low disruptiveBias on fine backgrounds
+  read: solves for the scene — uniform on sand, mottle on gravel, disruptive on high-contrast reef
+  pigment: full three-class blend toward the sampled background
+
+[4] ZEBRA AGONISTIC
+  drivers: B at high freq (zebra striping) + scripted dark face mask
+  read: intense male display for mating and male-male contests
+  pigment: bold alternating brown/white transverse stripes, dark arms
+
+[5] STIPPLE DRIFT
+  drivers: A only, low amplitude, slow
+  read: the idle animation — fine shimmer, resting sand-match, gentle flicker
+  pigment: sparse low-activation yellow/brown speckle
+
+[6] PAPILLAE TEXTURE (extension, not color)
+  not a pigment regime — drives a DISPLACEMENT/normal layer to raise 3D skin bumps for tactile camo
+  read: the skin physically roughens to match coral/algae texture
+  note: pair with displacement work; could spin out as its own micro-repo
+
+
+5. THE GPU PIPELINE (Assembly Order)
+
+  1. Leucophore Base       -> diffuse white tinted by sampled ambient/background color
+  2. Iridophore Under-glow -> structural blue/green from structural_color model, slow modulation
+  3. Control Field FBO     -> ping-pong: excitable medium (A) + passing clouds (B) + camo match (C)
+  4. Chromatophore Layer   -> per-cell activation from control field; radius = r0*(1+1.24*a); composite 3 pigment classes over substrate
+  5. Composite + Post      -> subsurface softness, faint bloom on expanded chromatophores, grain
+  Regime preset selects driver weights, body-zone recruitment, and palette.
+
+
+6. JS / DATATEXTURE DIRECTIVES (for Copilot boilerplate)
+
+  - WebGL2 + Three.js. Control field in a RGBA32F FBO, ping-ponged every frame (this layer must run live, not settle-and-freeze).
+  - Chromatophore grid: jittered point/Voronoi set, ~hundreds of cells; store per-cell center, r0, pigment class, and current activation in a data texture; update activation from the control field each frame.
+  - Background input for ambient mimic is an external sampler2D so RepoScripter2 can pipe a photo OR another context repo's framebuffer in as the scene to match.
+  - Deimatic flash is a scripted envelope (attack ~120ms, hold, release) triggered by a uniform pulse.
+  - Expose uniforms: u_regime, driver weights (u_wA,u_wB,u_wC), u_cloudDir/Speed/Freq, u_disruptiveBias, FN params, palette select.
+  - Iridophore layer imports the Bragg/thin-film function from structural_color rather than redefining it.
+
+
+7. ECOSYSTEM COMPATIBILITY
+
+  REFERENCES (does not duplicate):
+    structural_color, thin_film_iridescence  -> the iridophore (structural) layer optics
+    reaction_diffusion, cellular_automata     -> the excitable control field / spontaneous mottle
+  SISTER REPO:
+    snakeskin_systems  -> same cell-grid-samples-a-field mechanic.
+                          snakeskin = frozen field on static lit scales.
+                          cuttlefish = live field on firing muscle pixels.
+                          Shared voronoi/scale-cell primitive (planned voronoi_systems) serves both.
+  GENERALIZES TO:
+    octopus and squid skin -> identical three-layer stack, different body geometry and parameter ranges.
+    Adjacent dynamic-color repo to consider: chameleon (structural lattice tuning, NOT pigment-muscle) -- a true mechanistic contrast, would make a clean trio with this + structural_color.
+  CAN BE DRIVEN BY:
+    any context repo piped in as the ambient-mimic background -> the skin camouflages against another artwork.
+
+Used by RepoScripter2 as a context source. Part of the ShaderForge ecosystem.
+
+three layers. hundreds of pixels per mm squared. millisecond refresh. a screen made of muscle.
