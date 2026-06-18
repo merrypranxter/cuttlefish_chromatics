@@ -1,0 +1,31 @@
+{
+  "description": "Cuttlefish Chromatics — dynamic cephalopod-skin engine: three-layer optical stack (leucophore / iridophore / chromatophore), muscle-driven pigment-pixel model, an excitable control field producing passing-cloud traveling waves, six named display regimes, and an adaptive-camouflage rig that drives the skin to match any incoming texture. Temporal sister to snakeskin_systems. Context source for RepoScripter2.",
+  "files": [
+    "README.md",
+    "repo_seed.txt",
+    "package.json",
+    "vite.config.js",
+    "shaders/fullscreen.vert.glsl",
+    "shaders/common.glsl",
+    "shaders/leucophore.frag.glsl",
+    "shaders/iridophore.frag.glsl",
+    "shaders/control_field.frag.glsl",
+    "shaders/chromatophore.frag.glsl",
+    "shaders/composite.frag.glsl",
+    "src/index.js",
+    "src/CuttlefishChromatics.js",
+    "src/ChromatophoreGrid.js",
+    "src/ControlField.js",
+    "src/regimes/index.js",
+    "src/regimes/passing_cloud.js",
+    "src/regimes/disruptive_armor.js",
+    "src/regimes/deimatic_flash.js",
+    "src/regimes/ambient_mimic.js",
+    "src/regimes/zebra_agonistic.js",
+    "src/regimes/stipple_drift.js",
+    "src/utils/palettes.js",
+    "src/utils/sobel.js",
+    "demo/index.html",
+    "demo/demo.js"
+  ]
+}
